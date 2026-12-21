@@ -93,6 +93,7 @@ namespace VncSharpCore
         private readonly Image designModeDesktop; // Used when painting control in VS.NET designer
         private VncClient vnc; // The Client object handling all protocol-level interaction
         private int port = 5900; // The port to connect to on remote host (5900 is default)
+        private string password;
         private bool passwordPending; // After Connect() is called, a password might be required.
         private VncDesktopTransformPolicy desktopPolicy;
         private RuntimeState state = RuntimeState.Disconnected;
@@ -152,6 +153,18 @@ namespace VncSharpCore
                 if (value < 1 || value > 65535) value = 5900;
                 port = value;
             }
+        }
+
+        /// <summary>
+        /// The password to use when the VNC host requires authentication.
+        /// When empty or null, the password dialog is shown.
+        /// </summary>
+        [Browsable(false)]
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public string Password
+        {
+            get { return password; }
+            set { password = value; }
         }
 
         /// <summary>
@@ -382,10 +395,12 @@ namespace VncSharpCore
             if (passwordPending)
             {
                 // Server needs a password, so call which ever method is refered to by the GetPassword delegate.
-                var password = GetPassword();
+                var suppliedPassword = password;
+                if (string.IsNullOrEmpty(suppliedPassword))
+                    suppliedPassword = GetPassword();
 
-                if (password != null)
-                    Authenticate(password);
+                if (suppliedPassword != null)
+                    Authenticate(suppliedPassword);
             }
             else
             {
