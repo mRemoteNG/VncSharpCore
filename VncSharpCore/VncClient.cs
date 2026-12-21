@@ -60,6 +60,13 @@ namespace VncSharpCore
 		public Framebuffer Framebuffer { get; private set; }
 
 		/// <summary>
+		/// Gets or sets the user name used for authentication schemes that need one (Apple Remote Desktop authentication on macOS).
+		/// When it is set and the server offers Apple Remote Desktop authentication, that scheme is preferred over VNC Authentication.
+		/// Must be set before calling Connect().
+		/// </summary>
+		public string UserName { get; set; }
+
+		/// <summary>
 		/// Gets/Sets if full screen refresh is required (forced) from the connected server.
 		/// </summary>
 		public bool FullScreenRefresh { get; set; }
@@ -156,7 +163,8 @@ namespace VncSharpCore
 			    securityType = GetSupportedSecurityType(types);
 				Debug.Assert(securityType > 0, "Unknown Security Type(s)", "The server sent one or more unknown Security Types.");
 						
-			    rfb.WriteSecurityType(securityType);
+			    // The SRP logins of macOS send the type byte together with their first message (see Authenticate).
+			    if (!IsAppleSrpSecurityType(securityType)) rfb.WriteSecurityType(securityType);
 						
 			    // Protocol 3.8 states that a SecurityResult is still sent when using NONE (see 6.2.1)
 			    if (rfb.ServerVersion != 3.8f || securityType != 1) return securityType > 1;
@@ -201,6 +209,14 @@ namespace VncSharpCore
 		/// <returns>A byte that represents the Security Type to be used by the Client.</returns>
 		private byte GetSupportedSecurityType(byte[] types)
 		{
+			// macOS Screen Sharing: prefer logging in with the macOS account when a user name is known,
+			// preferring its SRP logins (the password never crosses the wire) over type 30.
+			if (!string.IsNullOrEmpty(UserName)) {
+				foreach (var type in new[] { AppleSrpAuthentication.DirectSecurityType, AppleSrpAuthentication.RsaSecurityType, AppleRemoteDesktopAuthentication.SecurityType }) {
+					if (Array.IndexOf(types, type) >= 0) return type;
+				}
+			}
+
 			// Pick the first match in the list of given types.  If you want to add support for new
 			// security types, do it here:
 			for (var i = 0; i < types.Length; ++i) {
@@ -230,6 +246,21 @@ namespace VncSharpCore
 			// VNC Authentication is supported.
 			if (securityType == 2) {
 				PerformVncAuthentication(password);
+			} else if (securityType == AppleRemoteDesktopAuthentication.SecurityType || IsAppleSrpSecurityType(securityType)) {
+				bool accepted;
+				try {
+					accepted = PerformAppleAuthentication(password);
+				} catch {
+					// A failed key exchange or server proof cannot be continued, and the caller is not
+					// connected yet, so nobody else would close the connection.
+					rfb.Close();
+					throw;
+				}
+				if (!accepted) {
+					// The server refused the user name or password; no SecurityResult follows.
+					rfb.Close();
+					return false;
+				}
 			} else {
 				throw new NotSupportedException("Unable to Authenticate with Server. The Server uses an Authentication scheme unknown to the client.");
 			}
@@ -254,6 +285,61 @@ namespace VncSharpCore
 		{
 			var challenge = rfb.ReadSecurityChallenge();
 			rfb.WriteSecurityResponse(EncryptChallenge(password, challenge));
+		}
+
+		/// <summary>
+		/// Performs Apple Remote Desktop authentication (security type 30) with the macOS user name and password.
+		/// See <see cref="AppleRemoteDesktopAuthentication"/>.
+		/// </summary>
+		/// <param name="password">The macOS user's password in clear text format.</param>
+		private void PerformAppleRemoteDesktopAuthentication(string password)
+		{
+			rfb.ReadAppleRemoteDesktopParameters(out var generator, out var prime, out var serverPublicKey);
+			rfb.WriteSecurityResponse(AppleRemoteDesktopAuthentication.CreateResponse(generator, prime, serverPublicKey, UserName ?? string.Empty, password));
+		}
+
+		/// <summary>
+		/// Performs the macOS login that was chosen in <see cref="Connect(string, int, int, bool)"/>.
+		/// </summary>
+		/// <returns>False if the server already refused the login, true if its SecurityResult is still to be read.</returns>
+		private bool PerformAppleAuthentication(string password)
+		{
+			if (IsAppleSrpSecurityType(securityType)) return PerformAppleSrpAuthentication(password);
+			PerformAppleRemoteDesktopAuthentication(password);
+			return true;
+		}
+
+		private static bool IsAppleSrpSecurityType(byte type)
+		{
+			return type == AppleSrpAuthentication.DirectSecurityType || type == AppleSrpAuthentication.RsaSecurityType;
+		}
+
+		/// <summary>
+		/// Performs the SRP login of macOS Screen Sharing (security type 33 or 36) with the macOS user name and password.
+		/// See <see cref="AppleSrpAuthentication"/>.
+		/// </summary>
+		/// <param name="password">The macOS user's password in clear text format.</param>
+		/// <returns>False if the server refused the user name or password.</returns>
+		private bool PerformAppleSrpAuthentication(string password)
+		{
+			var rsa = securityType == AppleSrpAuthentication.RsaSecurityType;
+			if (rsa) {
+				rfb.WriteSecurityTypeWithMessage(securityType, AppleSrpAuthentication.CreateKeyRequest());
+				rfb.WriteSecurityResponse(AppleSrpAuthentication.CreateRsaIdentityMessage(rfb.ReadAppleRsaKeyReply(), UserName));
+			} else {
+				rfb.WriteSecurityTypeWithMessage(securityType, AppleSrpAuthentication.CreateDirectIdentityMessage(UserName));
+			}
+
+			var challenge = rfb.ReadAppleSrpMessage(rsa, out _);
+			if (challenge == null) return false;
+			var proof = AppleSrpAuthentication.CreateProof(challenge, password, securityType);
+			rfb.WriteSecurityResponse(proof.Message);
+
+			var serverProof = rfb.ReadAppleSrpMessage(rsa, out _);
+			if (serverProof == null) return false;
+			if (!AppleSrpAuthentication.VerifyServerProof(serverProof, proof))
+				throw new VncProtocolException("The server could not prove that it knows the password, so it may not be the Mac it claims to be.");
+			return true;
 		}
 
 		/// <summary>
