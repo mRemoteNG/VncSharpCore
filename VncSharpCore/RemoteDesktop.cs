@@ -159,6 +159,8 @@ namespace VncSharpCore
         /// The password to use when the VNC host requires authentication.
         /// When empty or null, the password dialog is shown.
         /// </summary>
+        [Browsable(false)]
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         public string Password
         {
             get { return password; }
