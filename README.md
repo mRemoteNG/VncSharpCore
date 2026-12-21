@@ -5,5 +5,7 @@ T&T Laboratories in Cambridge and is now being developed by RealVNC in the UK. Y
 
 VncSharpCore is a VNC Client Library and custom Windows Forms Control. VncSharpCore is also Free Software, released under the GPL. You can freely use VncSharpCore to bundle VNC functionality into your own .NET6 applications simply by dragging and dropping a control onto your form.
 
+Set `RemoteDesktop.Password` before calling `Connect` to provide a VNC password programmatically. If the property is null or empty, the existing password callback and dialog behavior is used.
+
 VncSharpCore was originally (https://github.com/humphd/VncSharpCore) written by David Humphrey (david.humphrey@senecac.on.ca) with contributions from many others (see CHANGELOG).
 As it is being used in mRemoteNG it still receives occasional updates when necessary.

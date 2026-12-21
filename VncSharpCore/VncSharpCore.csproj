@@ -12,14 +12,14 @@
     <PackageLicenseExpression>GPL-2.0-only</PackageLicenseExpression>
     <PackageRequireLicenseAcceptance>True</PackageRequireLicenseAcceptance>
     <NeutralLanguage>en</NeutralLanguage>
-    <AssemblyVersion>1.2.2</AssemblyVersion>
-    <FileVersion>1.2.2</FileVersion>
-    <VersionPrefix>1.2.2</VersionPrefix>
+    <AssemblyVersion>1.3.0</AssemblyVersion>
+    <FileVersion>1.3.0</FileVersion>
+    <VersionPrefix>1.3.0</VersionPrefix>
     <RepositoryType>git</RepositoryType>
-    <RepositoryUrl>https://github.com/mRemoteNG/VncSharp</RepositoryUrl>
+    <RepositoryUrl>https://github.com/mRemoteNG/VncSharpCore</RepositoryUrl>
     <Description>VNC Client Library</Description>
     <Copyright>The mRemoteNG Team, David Humphrey</Copyright>
-    <PackageProjectUrl>https://github.com/mRemoteNG/VncSharp</PackageProjectUrl>
+    <PackageProjectUrl>https://github.com/mRemoteNG/VncSharpCore</PackageProjectUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
   <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|AnyCPU' ">
