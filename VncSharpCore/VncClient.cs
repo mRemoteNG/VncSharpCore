@@ -281,12 +281,10 @@ namespace VncSharpCore
                                  ((key[i] & 0x80) >> 7)  );
 
             // VNC uses DES, not 3DES as written in some documentation
-            DES des = new DESCryptoServiceProvider()
-            {
-                Padding = PaddingMode.None,
-                Mode = CipherMode.ECB
-            };
-            var enc = des.CreateEncryptor(key, null); 
+            using var des = DES.Create();
+            des.Padding = PaddingMode.None;
+            des.Mode = CipherMode.ECB;
+            using var enc = des.CreateEncryptor(key, null);
 
 			var response = new byte[16];
 			enc.TransformBlock(challenge, 0, challenge.Length, response, 0);

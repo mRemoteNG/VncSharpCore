@@ -24,7 +24,6 @@ using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
-using System.Security.Permissions;
 using System.Windows.Forms;
 using static System.Diagnostics.Debug;
 using static System.Reflection.Assembly;
@@ -430,11 +429,11 @@ namespace VncSharpCore
                 OnConnectionLost();
         }
 
-        //[DefaultValue(false)]
-        //[Description("True if view-only mode is desired (no mouse/keyboard events will be sent)")]
-        ///// <summary>
-        ///// True if view-only mode is desired (no mouse/keyboard events will be sent).
-        ///// </summary>
+        [DefaultValue(false)]
+        [Description("True if view-only mode is desired (no mouse/keyboard events will be sent)")]
+        /// <summary>
+        /// True if view-only mode is desired (no mouse/keyboard events will be sent).
+        /// </summary>
         public bool ViewOnly
         {
             get { return viewOnlyMode; }
@@ -836,8 +835,6 @@ namespace VncSharpCore
                 vnc.WritePointerEvent(mask, desktopPolicy.UpdateRemotePointer(current));
         }
 
-        [SecurityPermission(SecurityAction.LinkDemand, Flags = SecurityPermissionFlag.UnmanagedCode)]
-        [SecurityPermission(SecurityAction.InheritanceDemand, Flags = SecurityPermissionFlag.UnmanagedCode)]
         protected override bool ProcessKeyEventArgs(ref Message m)
         {
             return HandleKeyboardEvent(m.Msg, m.WParam.ToInt32(), KeyboardHook.GetModifierKeyState());

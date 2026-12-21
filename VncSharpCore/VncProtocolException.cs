@@ -16,7 +16,6 @@
 // Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 
 using System;
-using System.Runtime.Serialization;
 
 namespace VncSharpCore
 {
@@ -31,10 +30,6 @@ namespace VncSharpCore
 		}
 		
 		public VncProtocolException(string message, Exception inner) : base(message, inner)
-		{
-		}
-		
-		public VncProtocolException(SerializationInfo info, StreamingContext cxt) : base(info, cxt)
 		{
 		}
 	}
