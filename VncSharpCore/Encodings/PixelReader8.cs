@@ -37,7 +37,11 @@ namespace VncSharpCore.Encodings
 		/// <returns>Returns an Integer value representing the pixel in GDI+ format.</returns>
 		public override int ReadPixel()
 		{
-			var idx = reader.ReadByte();
+			return ToColour(reader.ReadByte(), rfb);
+		}
+
+		internal static int ToColour(byte idx, RfbProtocol rfb)
+		{
 			return ToGdiPlusOrder((byte)rfb.MapEntries[idx, 0], (byte)rfb.MapEntries[idx, 1], (byte)rfb.MapEntries[idx, 2]);
 		}
 	}
