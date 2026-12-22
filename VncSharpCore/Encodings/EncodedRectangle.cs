@@ -18,6 +18,7 @@
 using System;
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
 
 namespace VncSharpCore.Encodings
 {
@@ -82,39 +83,18 @@ namespace VncSharpCore.Encodings
 		/// After calling Decode() an EncodedRectangle can be drawn to a Bitmap, which is the local representation of the remote desktop.
 		/// </summary>
 		/// <param name="desktop">The image the represents the remote desktop. NOTE: this image will be altered.</param>
-		public unsafe virtual void Draw(Bitmap desktop)
+		public virtual void Draw(Bitmap desktop)
 		{
-			// Lock the bitmap's scan-lines in RAM so we can iterate over them using pointers and update the area
-			// defined in rectangle.
-			var bmpd = desktop.LockBits(new Rectangle(new Point(0,0), desktop.Size), ImageLockMode.ReadWrite, desktop.PixelFormat);
+			if (rectangle.Width == 0 || rectangle.Height == 0) return;
 
+			// Lock just the updated area and copy it row by row; the bitmap holds the same 32-bit pixels.
+			var bmpd = desktop.LockBits(rectangle, ImageLockMode.WriteOnly, desktop.PixelFormat);
 			try {
-				// For speed I'm using pointers to manipulate the desktop bitmap, which is unsafe.
-				// Get a pointer to the start of the bitmap in memory (IntPtr) and cast to a 
-				// Byte pointer (need void* first) so desktop can be traversed as GDI+ 
-				// colour values form.
-				var pInt = (int*)(void*)bmpd.Scan0; 
-
-				// Move pointer to position in desktop bitmap where rectangle begins
-				pInt += rectangle.Y * desktop.Width + rectangle.X;
-				
-				var offset = desktop.Width - rectangle.Width;
-				var row = 0;
-				
-				for (var y = 0; y < rectangle.Height; ++y) {
-					row = y * rectangle.Width;
-
-					for (var x = 0; x < rectangle.Width; ++x) {
-						*pInt++ = framebuffer[row + x];
-					}
-
-					// Move pointer to beginning of next row in rectangle
-					pInt += offset;
-				}
+				for (var y = 0; y < rectangle.Height; ++y)
+					Marshal.Copy(framebuffer.Pixels, y * rectangle.Width, bmpd.Scan0 + y * bmpd.Stride, rectangle.Width);
 			} finally {
 				desktop.UnlockBits(bmpd);
-				bmpd = null;
-			}		
+			}
 		}
 
 		/// <summary>
