@@ -361,6 +361,98 @@ namespace VncSharpCore
 		}
 
 		/// <summary>
+		/// When the server uses Security Type 30 (i.e., Apple Remote Desktop authentication), it sends
+		/// its Diffie-Hellman parameters: a generator, the key length, the prime modulus and its public key.
+		/// </summary>
+		/// <param name="generator">The Diffie-Hellman generator.</param>
+		/// <param name="prime">The prime modulus (big endian).</param>
+		/// <param name="serverPublicKey">The server's public key (big endian, same length as the prime).</param>
+		public void ReadAppleRemoteDesktopParameters(out ushort generator, out byte[] prime, out byte[] serverPublicKey)
+		{
+			generator = Reader.ReadUInt16();
+			int keyLength = Reader.ReadUInt16();
+			prime = Reader.ReadBytes(keyLength);
+			serverPublicKey = Reader.ReadBytes(keyLength);
+		}
+
+		/// <summary>
+		/// Sends the chosen security type together with the first message of its handshake in a single write.
+		/// macOS Screen Sharing requires this for its SRP logins (security types 33 and 36).
+		/// </summary>
+		/// <param name="type">The security type.</param>
+		/// <param name="message">The first message of the handshake.</param>
+		public void WriteSecurityTypeWithMessage(byte type, byte[] message)
+		{
+			var buffer = new byte[1 + message.Length];
+			buffer[0] = type;
+			Buffer.BlockCopy(message, 0, buffer, 1, message.Length);
+			writer.Write(buffer, 0, buffer.Length);
+			writer.Flush();
+		}
+
+		/// <summary>
+		/// Reads the reply to the RSA host key request of security type 33 (macOS Screen Sharing).
+		/// </summary>
+		/// <returns>The body of the reply, without its length word.</returns>
+		public byte[] ReadAppleRsaKeyReply()
+		{
+			var length = Reader.ReadUInt32();
+			if (length > AppleSrpAuthentication.MaxServerMessageLength)
+				throw new VncProtocolException($"The Mac's RSA host key reply is {length} bytes long.");
+			return ReadExactly((int)length);
+		}
+
+		/// <summary>
+		/// Reads one SRP message of macOS Screen Sharing (security types 33 and 36).
+		/// </summary>
+		/// <param name="rsaFraming">True for security type 33, whose messages come in an RSA1 envelope.</param>
+		/// <param name="refusal">When the server refuses the login instead of sending the message, its status (non-zero).</param>
+		/// <returns>The SRP buffer the message carries, or null when the server refused the login.</returns>
+		public byte[] ReadAppleSrpMessage(bool rsaFraming, out uint refusal)
+		{
+			refusal = 0;
+			var first = Reader.ReadUInt32();
+			if (rsaFraming) {
+				// u32 frame length, u16 version, u16 authtype, u16 buffer length, buffer, anything else the frame counts
+				if (first < 6) {
+					refusal = Math.Max(first, 1);
+					return null;
+				}
+				if (first > AppleSrpAuthentication.MaxServerMessageLength)
+					throw new VncProtocolException($"The Mac sent a {first} byte SRP message.");
+				var head = ReadExactly(6);
+				var length = head[4] << 8 | head[5];
+				if (6 + length > first)
+					throw new VncProtocolException($"The Mac sent a {length} byte SRP message in a {first} byte frame.");
+				var buffer = ReadExactly(length);
+				ReadExactly((int)first - 6 - length);
+				if (length == 0) {
+					// An empty message: the SecurityResult that refuses the login follows.
+					refusal = Math.Max(Reader.ReadUInt32(), 1);
+					return null;
+				}
+				return buffer;
+			}
+
+			// u32 length, then the SRP buffer; a value too small for a buffer is the SecurityResult refusing the login.
+			if (first < 4) {
+				refusal = Math.Max(first, 1);
+				return null;
+			}
+			if (first > AppleSrpAuthentication.MaxServerMessageLength)
+				throw new VncProtocolException($"The Mac sent a {first} byte SRP message.");
+			return ReadExactly((int)first);
+		}
+
+		private byte[] ReadExactly(int count)
+		{
+			var bytes = Reader.ReadBytes(count);
+			if (bytes.Length != count)
+				throw new EndOfStreamException("The server closed the connection.");
+			return bytes;
+		}
+
+		/// <summary>
 		/// Sends the encrypted Response back to the server. See RFB Doc v. 3.8 section 6.1.2.
 		/// </summary>
 		/// <param name="response">The DES password encrypted challege sent by the server.</param>
