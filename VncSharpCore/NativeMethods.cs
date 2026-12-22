@@ -7,6 +7,65 @@ namespace VncSharpCore
     {
         #region Functions
 
+        [StructLayout(LayoutKind.Sequential)]
+        private struct ICONINFO
+        {
+            [MarshalAs(UnmanagedType.Bool)] public bool fIcon;
+            public int xHotspot;
+            public int yHotspot;
+            public IntPtr hbmMask;
+            public IntPtr hbmColor;
+        }
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern IntPtr CreateIconIndirect(ref ICONINFO icon);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        internal static extern bool DestroyIcon(IntPtr handle);
+
+        [DllImport("gdi32.dll")]
+        private static extern IntPtr CreateBitmap(int width, int height, uint planes, uint bitsPerPixel, int[] bits);
+
+        [DllImport("gdi32.dll")]
+        private static extern IntPtr CreateBitmap(int width, int height, uint planes, uint bitsPerPixel, byte[] bits);
+
+        [DllImport("gdi32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool DeleteObject(IntPtr handle);
+
+        /// <summary>
+        /// Creates a mouse pointer from 32-bit ARGB pixels. Release it with <see cref="DestroyIcon"/>.
+        /// </summary>
+        internal static IntPtr CreateCursor(int[] pixels, System.Drawing.Size size, System.Drawing.Point hotspot)
+        {
+            // Rows of a monochrome bitmap are 16-bit aligned; a set bit is transparent.
+            var maskStride = (size.Width + 15) / 16 * 2;
+            var mask = new byte[maskStride * size.Height];
+            for (var y = 0; y < size.Height; y++)
+                for (var x = 0; x < size.Width; x++)
+                    if (pixels[y * size.Width + x] == 0)
+                        mask[y * maskStride + x / 8] |= (byte)(0x80 >> x % 8);
+
+            var icon = new ICONINFO
+            {
+                fIcon = false,
+                xHotspot = hotspot.X,
+                yHotspot = hotspot.Y,
+                hbmMask = CreateBitmap(size.Width, size.Height, 1, 1, mask),
+                hbmColor = CreateBitmap(size.Width, size.Height, 1, 32, pixels)
+            };
+            try
+            {
+                return CreateIconIndirect(ref icon);
+            }
+            finally
+            {
+                DeleteObject(icon.hbmMask);
+                DeleteObject(icon.hbmColor);
+            }
+        }
+
         [DllImport("user32.dll", CharSet = CharSet.Auto, SetLastError = true)]
         internal static extern IntPtr SetWindowsHookEx(int idHook, LowLevelKeyboardProcDelegate lpfn, IntPtr hMod, int dwThreadId);
 

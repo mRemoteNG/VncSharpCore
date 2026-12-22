@@ -19,11 +19,12 @@ using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Net.Sockets;
 using System.Text;
 using System.Threading;
-using VncSharpCore.zlib.NET;
+using VncSharpCore.Encodings;
 
 // ReSharper disable ArrangeAccessorOwnerBody
 
@@ -50,6 +51,7 @@ namespace VncSharpCore
 		public const int CORRE_ENCODING					= 4;
 		public const int HEXTILE_ENCODING 				= 5;
 		public const int ZRLE_ENCODING 					= 16;
+		public const int CURSOR_ENCODING 				= -239;	// pseudo-encoding: the client draws the mouse pointer
 
 		// Server to Client Message-Type constants
 		public const int FRAMEBUFFER_UPDATE 			= 0;
@@ -553,6 +555,44 @@ namespace VncSharpCore
 			encoding = (int) Reader.ReadUInt32();
 		}
 		
+		/// <summary>
+		/// Reads the mouse pointer sent with the Cursor pseudo-encoding. See RFB Doc v. 3.8 section 6.7.1.
+		/// </summary>
+		/// <param name="rectangle">The rectangle's header: its position is the hotspot, its size that of the pointer.</param>
+		/// <param name="framebuffer">The framebuffer, which defines the pixel format.</param>
+		public RemoteCursorEventArgs ReadCursor(Rectangle rectangle, Framebuffer framebuffer)
+		{
+			int width = rectangle.Width, height = rectangle.Height;
+			if ((long)width * height > MAX_CURSOR_PIXELS)
+				throw new VncProtocolException($"The server sent a {width}x{height} mouse pointer.");
+
+			var maskStride = (width + 7) / 8;
+			var data = Reader.ReadBytes(width * height * framebuffer.BitsPerPixel / 8);
+			var mask = Reader.ReadBytes(maskStride * height);
+			if (mask.Length != maskStride * height)
+				throw new EndOfStreamException("The server closed the connection.");
+
+			var reader = new BinaryReader(new MemoryStream(data));
+			PixelReader pixelReader;
+			switch (framebuffer.BitsPerPixel) {
+				case 32: pixelReader = new PixelReader32(reader, framebuffer); break;
+				case 16: pixelReader = new PixelReader16(reader, framebuffer); break;
+				default: pixelReader = new PixelReader8(reader, framebuffer, this); break;
+			}
+
+			var pixels = new int[width * height];
+			for (var y = 0; y < height; y++) {
+				for (var x = 0; x < width; x++) {
+					var pixel = pixelReader.ReadPixel();
+					if ((mask[y * maskStride + x / 8] & 0x80 >> x % 8) != 0)
+						pixels[y * width + x] = pixel;
+				}
+			}
+			return new RemoteCursorEventArgs(rectangle.Size, rectangle.Location, pixels);
+		}
+
+		private const int MAX_CURSOR_PIXELS = 1024 * 1024;
+
 		// TODO: this colour map code should probably go in Framebuffer.cs
 		public ushort[,] MapEntries { get; } = new ushort[256, 3];
 
@@ -805,89 +845,138 @@ namespace VncSharpCore
 		/// </summary>
 		public sealed class ZRLECompressedReader : BinaryReader
 		{
-		    private MemoryStream zlibMemoryStream;
-		    private ZOutputStream zlibDecompressedStream;
-		    private BinaryReader uncompressedReader;
+			private const int MaxCompressedLength = 64 * 1024 * 1024;
+			private const int MaxUncompressedLength = 512 * 1024 * 1024;
+
+			private readonly CompressedBlockStream block;
+			private readonly ZLibStream inflater;
+			private byte[] data = new byte[256 * 1024];
+			private int length;
+			private int position;
 
 			public ZRLECompressedReader(Stream uncompressedStream) : base(uncompressedStream)
 			{
-				zlibMemoryStream = new MemoryStream();
-				zlibDecompressedStream = new ZOutputStream(zlibMemoryStream);
-				uncompressedReader = new BinaryReader(zlibMemoryStream);
+				// ZRLE uses a single zlib stream for the whole connection, so the inflater lives as long as the reader.
+				block = new CompressedBlockStream(uncompressedStream);
+				inflater = new ZLibStream(block, CompressionMode.Decompress);
+			}
+
+			/// <summary>
+			/// The uncompressed data of the current rectangle that has not been read yet.
+			/// </summary>
+			internal ReadOnlySpan<byte> Remaining
+			{
+				get { return new ReadOnlySpan<byte>(data, position, length - position); }
 			}
 
 			public override byte ReadByte()
 			{
-				return uncompressedReader.ReadByte();
+				if (position >= length) throw new EndOfStreamException("ZRLE decoder: The rectangle is shorter than expected.");
+				return data[position++];
 			}
 
 			public override byte[] ReadBytes(int count)
 			{
-				return uncompressedReader.ReadBytes(count);
+				if (count > length - position) throw new EndOfStreamException("ZRLE decoder: The rectangle is shorter than expected.");
+				var bytes = new byte[count];
+				Buffer.BlockCopy(data, position, bytes, 0, count);
+				position += count;
+				return bytes;
 			}
 
+			/// <summary>
+			/// Reads the compressed data of one rectangle from the server and inflates it while it arrives.
+			/// </summary>
 			public void DecodeStream()
 			{
-				// Reset position to use same buffer
-				zlibMemoryStream.Position = 0;
+				length = 0;
+				position = 0;
 
-				// Get compressed stream length to read
-				var buff = new byte[4];
-				if (BaseStream.Read(buff, 0, 4) != 4)
-					throw new Exception("ZRLE decoder: Invalid compressed stream size");
+				var compressedLength = block.ReadLength();
+				if (compressedLength > MaxCompressedLength)
+					throw new InvalidDataException("ZRLE decoder: Invalid compressed data size");
+				block.Start((int)compressedLength);
 
-				// BigEndian to LittleEndian conversion
-				var compressedBufferSize = buff[3] | buff[2] << 8 | buff[1] << 16 | buff[0] << 24;
-				if (compressedBufferSize > 64 * 1024 * 1024)
-					throw new Exception("ZRLE decoder: Invalid compressed data size");
-
-				#region Decode stream
-				// Decode stream
-				// int pos = 0;
-				// while (pos++ < compressedBufferSize)
-				// 	zlibDecompressedStream.WriteByte(this.BaseStream.ReadByte());
-				#endregion
-
-				#region Decode stream in blocks
-				// Decode stream in blocks
-				var bytesNeeded = compressedBufferSize;
-				const int maxBufferSize = 64 * 1024; // 64k buffer
-				var receiveBuffer = new byte[maxBufferSize];
-				var netStream = (NetworkStream)BaseStream;
-				netStream.ReadTimeout = 15000; // Set timeout to 15s
-				do
+				// The block stream reports its end after this rectangle's data. The server flushes the zlib
+				// stream after every rectangle, so by then everything that belongs to it has come out.
+				int count;
+				while ((count = inflater.Read(data, length, data.Length - length)) > 0)
 				{
-					if (netStream.DataAvailable)
-					{
-						var bytesToRead = bytesNeeded;
+					length += count;
+					if (length < data.Length) continue;
+					if (data.Length >= MaxUncompressedLength)
+						throw new InvalidDataException("ZRLE decoder: Invalid uncompressed data size");
+					Array.Resize(ref data, data.Length * 2);
+				}
+				if (!block.AtEnd)
+					throw new InvalidDataException("ZRLE decoder: The zlib stream ended early.");
+			}
 
-						// the byteToRead should never exceed the maxBufferSize
-						if (bytesToRead > maxBufferSize)
-							bytesToRead = maxBufferSize;
-						
-						// try reading bytes (read in 1024 byte chunks) - improvement for slow connections
-						int toRead = (bytesToRead > 1024) ? 1024 : bytesToRead;
-						int bytesRead = 0;
-						try
-						{	
-							bytesRead = netStream.Read(receiveBuffer, bytesRead, toRead);
-						}
-						catch { }
-						
-						// lower the bytesNeeded with the bytesRead.
-						bytesNeeded -= bytesRead;
+			/// <summary>
+			/// Hands the inflater the compressed data of one rectangle at a time, so that it never reads
+			/// past the rectangle into the next server message.
+			/// </summary>
+			private sealed class CompressedBlockStream : Stream
+			{
+				private readonly Stream source;
+				private readonly byte[] buffer = new byte[64 * 1024];
+				private int bufferPosition;
+				private int bufferLength;
+				private int remaining;	// bytes of the block that are still to be read from the source
 
-						// write the readed bytes to the decompression stream.
-						zlibDecompressedStream.Write(receiveBuffer, 0, bytesRead);
+				public CompressedBlockStream(Stream source)
+				{
+					this.source = source;
+				}
+
+				public bool AtEnd
+				{
+					get { return remaining == 0 && bufferPosition == bufferLength; }
+				}
+
+				public uint ReadLength()
+				{
+					var read = 0;
+					while (read < 4) read += ReadSource(read, 4 - read);
+					return (uint)(buffer[0] << 24 | buffer[1] << 16 | buffer[2] << 8 | buffer[3]);
+				}
+
+				public void Start(int blockLength)
+				{
+					remaining = blockLength;
+					bufferPosition = bufferLength = 0;
+				}
+
+				public override int Read(byte[] destination, int offset, int count)
+				{
+					if (bufferPosition == bufferLength) {
+						if (remaining == 0) return 0;
+						bufferPosition = bufferLength = 0;
+						bufferLength = ReadSource(0, Math.Min(remaining, buffer.Length));
+						remaining -= bufferLength;
 					}
-					else
-						// there isn't any data atm. let's give the processor some time.
-						Thread.Sleep(100); // increased to 100ms for slow connections
+					count = Math.Min(count, bufferLength - bufferPosition);
+					Buffer.BlockCopy(buffer, bufferPosition, destination, offset, count);
+					bufferPosition += count;
+					return count;
+				}
 
-				} while (bytesNeeded > 0);
-				#endregion
-				
-				zlibMemoryStream.Position = 0;
+				private int ReadSource(int offset, int count)
+				{
+					var read = source.Read(buffer, offset, count);
+					if (read == 0) throw new EndOfStreamException("ZRLE decoder: The server closed the connection.");
+					return read;
+				}
+
+				public override bool CanRead { get { return true; } }
+				public override bool CanSeek { get { return false; } }
+				public override bool CanWrite { get { return false; } }
+				public override long Length { get { throw new NotSupportedException(); } }
+				public override long Position { get { throw new NotSupportedException(); } set { throw new NotSupportedException(); } }
+				public override void Flush() { }
+				public override long Seek(long offset, SeekOrigin origin) { throw new NotSupportedException(); }
+				public override void SetLength(long value) { throw new NotSupportedException(); }
+				public override void Write(byte[] source, int offset, int count) { throw new NotSupportedException(); }
 			}
 		}
 	}
