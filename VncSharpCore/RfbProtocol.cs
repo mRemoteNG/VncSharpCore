@@ -808,6 +808,8 @@ namespace VncSharpCore
 		    private MemoryStream zlibMemoryStream;
 		    private ZOutputStream zlibDecompressedStream;
 		    private BinaryReader uncompressedReader;
+			private readonly byte[] lengthBuffer = new byte[4];
+			private readonly byte[] receiveBuffer = new byte[64 * 1024];
 
 			public ZRLECompressedReader(Stream uncompressedStream) : base(uncompressedStream)
 			{
@@ -831,63 +833,43 @@ namespace VncSharpCore
 				// Reset position to use same buffer
 				zlibMemoryStream.Position = 0;
 
-				// Get compressed stream length to read
-				var buff = new byte[4];
-				if (BaseStream.Read(buff, 0, 4) != 4)
-					throw new Exception("ZRLE decoder: Invalid compressed stream size");
+				// Get compressed stream length to read. A network read can return fewer bytes than
+				// asked for, so read until all four are there (a short read used to throw here and
+				// leave the rest of the update in the stream, which then got parsed as messages).
+				ReadExactly(lengthBuffer, 4);
 
 				// BigEndian to LittleEndian conversion
-				var compressedBufferSize = buff[3] | buff[2] << 8 | buff[1] << 16 | buff[0] << 24;
-				if (compressedBufferSize > 64 * 1024 * 1024)
+				var compressedBufferSize = lengthBuffer[3] | lengthBuffer[2] << 8 | lengthBuffer[1] << 16 | lengthBuffer[0] << 24;
+				if (compressedBufferSize < 0 || compressedBufferSize > 64 * 1024 * 1024)
 					throw new Exception("ZRLE decoder: Invalid compressed data size");
 
-				#region Decode stream
-				// Decode stream
-				// int pos = 0;
-				// while (pos++ < compressedBufferSize)
-				// 	zlibDecompressedStream.WriteByte(this.BaseStream.ReadByte());
-				#endregion
-
-				#region Decode stream in blocks
-				// Decode stream in blocks
+				// Read the compressed data in blocks as it arrives and feed it to the decompressor.
+				// Reads block until data is there (up to the stream's read timeout); polling
+				// DataAvailable and sleeping 100 ms whenever the data had not fully arrived yet
+				// added a delay of 100 ms or more to most updates.
 				var bytesNeeded = compressedBufferSize;
-				const int maxBufferSize = 64 * 1024; // 64k buffer
-				var receiveBuffer = new byte[maxBufferSize];
-				var netStream = (NetworkStream)BaseStream;
-				netStream.ReadTimeout = 15000; // Set timeout to 15s
-				do
+				while (bytesNeeded > 0)
 				{
-					if (netStream.DataAvailable)
-					{
-						var bytesToRead = bytesNeeded;
+					var bytesRead = BaseStream.Read(receiveBuffer, 0, Math.Min(bytesNeeded, receiveBuffer.Length));
+					if (bytesRead == 0)
+						throw new EndOfStreamException("ZRLE decoder: The server closed the connection.");
+					zlibDecompressedStream.Write(receiveBuffer, 0, bytesRead);
+					bytesNeeded -= bytesRead;
+				}
 
-						// the byteToRead should never exceed the maxBufferSize
-						if (bytesToRead > maxBufferSize)
-							bytesToRead = maxBufferSize;
-						
-						// try reading bytes (read in 1024 byte chunks) - improvement for slow connections
-						int toRead = (bytesToRead > 1024) ? 1024 : bytesToRead;
-						int bytesRead = 0;
-						try
-						{	
-							bytesRead = netStream.Read(receiveBuffer, bytesRead, toRead);
-						}
-						catch { }
-						
-						// lower the bytesNeeded with the bytesRead.
-						bytesNeeded -= bytesRead;
-
-						// write the readed bytes to the decompression stream.
-						zlibDecompressedStream.Write(receiveBuffer, 0, bytesRead);
-					}
-					else
-						// there isn't any data atm. let's give the processor some time.
-						Thread.Sleep(100); // increased to 100ms for slow connections
-
-				} while (bytesNeeded > 0);
-				#endregion
-				
 				zlibMemoryStream.Position = 0;
+			}
+
+			private void ReadExactly(byte[] buffer, int count)
+			{
+				var offset = 0;
+				while (offset < count)
+				{
+					var bytesRead = BaseStream.Read(buffer, offset, count - offset);
+					if (bytesRead == 0)
+						throw new EndOfStreamException("ZRLE decoder: The server closed the connection.");
+					offset += bytesRead;
+				}
 			}
 		}
 	}
