@@ -642,6 +642,15 @@ namespace VncSharpCore
             base.Dispose(disposing);
         }
 
+        /// <summary>
+        /// Keys belong to the remote desktop, which has its own input methods. With a local IME active Windows
+        /// reports every letter as VK_PROCESSKEY, so the server got the same wrong character for all of them.
+        /// </summary>
+        protected override bool CanEnableIme
+        {
+            get { return false; }
+        }
+
         protected override void WndProc(ref Message m)
         {
             if (m.Msg == KeyboardHook.HookKeyMsg)
