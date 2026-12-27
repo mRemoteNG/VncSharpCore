@@ -142,6 +142,11 @@ namespace VncSharpCore.zlib.NET
 					err = z.deflate(flush_Renamed_Field);
 				else
 					err = z.inflate(flush_Renamed_Field);
+				// Z_BUF_ERROR only means no progress was possible: all input is used up and the previous
+				// call happened to fill the output buffer exactly. That is not an error; wait for more input.
+				// With Z_FINISH there is no more input, so there it does mean that the stream is incomplete.
+				if (err == zlibConst.Z_BUF_ERROR && z.avail_in == 0 && z.avail_out == bufsize && flush_Renamed_Field != zlibConst.Z_FINISH)
+					break;
 				if (err != zlibConst.Z_OK && err != zlibConst.Z_STREAM_END) 
 					throw new ZStreamException((compress?"de":"in") + "flating: " + z.msg);
 				out_Renamed.Write(buf, 0, bufsize - z.avail_out);
