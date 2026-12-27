@@ -1,5 +1,9 @@
 Change Log
 ----------
+* Unreleased
+
+- Added macOS Screen Sharing logins with the macOS user name and password: Apple Remote Desktop authentication (security type 30) and the SRP logins (types 33 and 36), which never send the password. Set RemoteDesktop.UserName (or VncClient.UserName) to use them
+
 * Version 2.0.0
 
 - Target .NET 11 Windows Forms; applications must use a compatible .NET 11 Windows target.

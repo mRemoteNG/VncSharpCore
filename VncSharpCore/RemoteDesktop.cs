@@ -87,7 +87,16 @@ namespace VncSharpCore
         // ReSharper disable once MemberCanBePrivate.Global
         // ReSharper disable once FieldCanBeMadeReadOnly.Global
         public AuthenticateDelegate GetPassword;
-        
+
+        /// <summary>
+        /// The user name used for authentication schemes that need one. When it is set and the VNC Host is macOS Screen Sharing,
+        /// Apple Remote Desktop authentication is used, so the password returned by <see cref="GetPassword"/> is the macOS account password
+        /// instead of a separate VNC password.
+        /// </summary>
+        [Browsable(false)]
+        [DefaultValue(null)]
+        public string UserName { get; set; }
+
         private Bitmap desktop; // Internal representation of remote image.
         private readonly Image designModeDesktop; // Used when painting control in VS.NET designer
         private VncClient vnc; // The Client object handling all protocol-level interaction
@@ -386,6 +395,7 @@ namespace VncSharpCore
             vnc.ConnectionLost += VncClientConnectionLost;
             vnc.ServerCutText += VncServerCutText;
             vnc.ViewOnly = viewOnly;
+            vnc.UserName = UserName;
 
             passwordPending = vnc.Connect(host, display, VncPort, viewOnly);
 
