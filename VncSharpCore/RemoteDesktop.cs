@@ -293,11 +293,6 @@ namespace VncSharpCore
         {
             e.DesktopUpdater.Draw(desktop);
             Invalidate(desktopPolicy.AdjustUpdateRectangle(e.DesktopUpdater.UpdateRectangle));
-
-            if (state != RuntimeState.Connected) return;
-
-            // Make sure the next screen update is incremental
-            vnc.FullScreenRefresh = false;
         }
 
         /// <summary>
@@ -768,9 +763,12 @@ namespace VncSharpCore
         /// <exception cref="System.InvalidOperationException">Thrown if the RemoteDesktop control is not already in the Connected state.</exception>
         private void DrawDesktopImage(Image desktopImage, Graphics g)
         {
-            // The desktop is opaque, so there is nothing to blend with.
+            // The desktop is opaque, so there is nothing to blend with. Paint event handlers
+            // get the same Graphics afterwards and may want to blend.
+            var compositingMode = g.CompositingMode;
             g.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
             g.DrawImage(desktopImage, desktopPolicy.RepositionImage(desktopImage));
+            g.CompositingMode = compositingMode;
         }
 
         /// <summary>

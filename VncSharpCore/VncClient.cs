@@ -86,13 +86,15 @@ namespace VncSharpCore
 		public bool ViewOnly
 	    {
 	        get {	return viewOnlyMode;	}
-			set {	viewOnlyMode = value;
+			set {	var changed = viewOnlyMode != value;
+					viewOnlyMode = value;
 					// Allocate the inputPolicy if there is a connection
 					if (rfb != null)
 					{	if (viewOnlyMode)
 							inputPolicy = new VncViewInputPolicy(rfb);
 						else
 							inputPolicy = new VncDefaultInputPolicy(rfb);
+						if (changed && initialized) UpdateCursorMode();
 					}
 				}
 	    }
@@ -122,6 +124,7 @@ namespace VncSharpCore
 			port += display;
 			
 			rfb = new RfbProtocol();
+			initialized = false;
 
 			viewOnlyMode = viewOnly;
 			if (viewOnly) {
@@ -388,6 +391,20 @@ namespace VncSharpCore
 			rfb.WriteClientInitialisation(true);  // Allow the desktop to be shared
 			Framebuffer = rfb.ReadServerInit(bitsPerPixel, depth);
 
+			WriteSetEncodings();
+
+			rfb.WriteSetPixelFormat(Framebuffer);	// set the required ramebuffer format
+            
+			// Create an EncodedRectangleFactory so that EncodedRectangles can be built according to set pixel layout
+			factory = new EncodedRectangleFactory(rfb, Framebuffer);
+			initialized = true;
+		}
+
+		// True once the encodings have been sent for the current connection.
+		private bool initialized;
+
+		private void WriteSetEncodings()
+		{
 			var encodings = new List<uint> {	RfbProtocol.ZRLE_ENCODING,
 			                                    RfbProtocol.HEXTILE_ENCODING, 
 											//	RfbProtocol.CORRE_ENCODING, // CoRRE is buggy in some hosts, so don't bother using
@@ -395,13 +412,23 @@ namespace VncSharpCore
 												RfbProtocol.COPYRECT_ENCODING,
 												RfbProtocol.RAW_ENCODING };
 			// Let the server send the pointer's shape, so that it can be drawn locally and follows the mouse without delay.
+			// A view-only client does not control the pointer, so there the server has to draw it into the framebuffer.
 			if (!viewOnlyMode) encodings.Add(unchecked((uint)RfbProtocol.CURSOR_ENCODING));
 			rfb.WriteSetEncodings(encodings.ToArray());
+		}
 
-			rfb.WriteSetPixelFormat(Framebuffer);	// set the required ramebuffer format
-            
-			// Create an EncodedRectangleFactory so that EncodedRectangles can be built according to set pixel layout
-			factory = new EncodedRectangleFactory(rfb, Framebuffer);
+		// Who draws the pointer depends on ViewOnly, so tell the server when that changes during a session.
+		private void UpdateCursorMode()
+		{
+			try {
+				WriteSetEncodings();
+			} catch {
+				OnConnectionLost();
+				return;
+			}
+			// The server draws the pointer from now on, so stop showing its last shape locally.
+			if (viewOnlyMode)
+				OnRemoteCursorChanged(new RemoteCursorEventArgs(Size.Empty, Point.Empty, new int[0]));
 		}
 
 		/// <summary>
@@ -485,8 +512,9 @@ namespace VncSharpCore
 
                             // Ask for the next update right away, so that the server can prepare it while
                             // this one is still being received, decoded and drawn.
-                            RequestScreenUpdate(FullScreenRefresh);
+                            var fullRefresh = FullScreenRefresh;
                             FullScreenRefresh = false;
+                            RequestScreenUpdate(fullRefresh);
 
                             // TODO: consider gathering all update rectangles in a batch and *then* posting the event back to the main thread.
                             for (var i = 0; i < rectangles; ++i) {
@@ -494,7 +522,9 @@ namespace VncSharpCore
                                 rfb.ReadFramebufferUpdateRectHeader(out Rectangle rectangle, out int enc);
 
                                 if (enc == RfbProtocol.CURSOR_ENCODING) {
-                                    OnRemoteCursorChanged(rfb.ReadCursor(rectangle, Framebuffer));
+                                    var cursor = rfb.ReadCursor(rectangle, Framebuffer);
+                                    // One may still be under way after switching to view-only.
+                                    if (!viewOnlyMode) OnRemoteCursorChanged(cursor);
                                     continue;
                                 }
 
@@ -516,6 +546,13 @@ namespace VncSharpCore
                                     // Target is not a WinForms control, so do it on this thread...
                                     VncUpdate(this, new VncEventArgs(er));
                                 }
+                            }
+
+                            // A full refresh asked for in the meantime must not wait for the next change on the
+                            // remote desktop, which is all that the request above asks for.
+                            if (FullScreenRefresh && !CheckIfThreadDone()) {
+                                FullScreenRefresh = false;
+                                RequestScreenUpdate(true);
                             }
                             break;
                         case RfbProtocol.BELL:
@@ -563,14 +600,17 @@ namespace VncSharpCore
 
 		private void OnRemoteCursorChanged(RemoteCursorEventArgs e)
 		{
-			if (CheckIfThreadDone() || RemoteCursorChanged == null) return;
+			var handlers = RemoteCursorChanged;
+			if (handlers == null || done == null || CheckIfThreadDone()) return;
 
-			// As with VncUpdate, WinForms controls have to be called on their own thread.
-			var control = RemoteCursorChanged.Target as Control;
-			if (control != null)
-				control.Invoke(RemoteCursorChanged, this, e);
-			else
-				RemoteCursorChanged(this, e);
+			// WinForms controls have to be called on their own thread. Look at every handler, because
+			// the target of the combined delegate is only that of the last one.
+			foreach (EventHandler<RemoteCursorEventArgs> handler in handlers.GetInvocationList()) {
+				if (handler.Target is Control control)
+					control.Invoke(handler, this, e);
+				else
+					handler(this, e);
+			}
 		}
 
 		private void RequestKeepAlive()
