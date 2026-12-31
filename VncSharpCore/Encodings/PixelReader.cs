@@ -36,7 +36,7 @@ namespace VncSharpCore.Encodings
 
 		public abstract int ReadPixel();
 
-		protected int ToGdiPlusOrder(byte red, byte green, byte blue)
+		protected static int ToGdiPlusOrder(byte red, byte green, byte blue)
 		{
 			// Put colour values into proper order for GDI+ (i.e., BGRA, where Alpha is always 0xFF)
 			return blue & 0xFF | green << 8 | red << 16 | 0xFF << 24;			

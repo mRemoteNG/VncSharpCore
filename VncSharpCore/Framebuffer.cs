@@ -50,6 +50,35 @@ namespace VncSharpCore
 		}
 
 		/// <summary>
+		/// The pixel buffer itself, for decoders that write whole rows at a time.
+		/// </summary>
+		internal int[] Pixels
+		{
+			get { return pixels; }
+		}
+
+		/// <summary>
+		/// GDI+ colour values for every 16-bit pixel value.
+		/// </summary>
+		internal int[] Colours16
+		{
+			get
+			{
+				if (colours16 != null) return colours16;
+				var table = new int[65536];
+				for (var i = 0; i < table.Length; i++) {
+					var red = (i >> RedShift & RedMax) * 255 / RedMax;
+					var green = (i >> GreenShift & GreenMax) * 255 / GreenMax;
+					var blue = (i >> BlueShift & BlueMax) * 255 / BlueMax;
+					table[i] = blue | green << 8 | red << 16 | 0xFF << 24;
+				}
+				return colours16 = table;
+			}
+		}
+
+		private int[] colours16;
+
+		/// <summary>
 		/// An indexer to allow access to the internal pixel buffer.
 		/// </summary>
 		public int this[int index] {
@@ -190,8 +219,8 @@ namespace VncSharpCore
             {
                 buffer.BitsPerPixel     = 16;
                 buffer.Depth            = 16;
-                buffer.BigEndian        = b[2] != 0;
-                buffer.TrueColour       = false;
+                buffer.BigEndian        = false;
+                buffer.TrueColour       = true;
                 buffer.RedMax           = 31;
                 buffer.GreenMax         = 63;
                 buffer.BlueMax          = 31;

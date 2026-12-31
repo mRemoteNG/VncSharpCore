@@ -293,11 +293,6 @@ namespace VncSharpCore
         {
             e.DesktopUpdater.Draw(desktop);
             Invalidate(desktopPolicy.AdjustUpdateRectangle(e.DesktopUpdater.UpdateRectangle));
-
-            if (state != RuntimeState.Connected) return;
-
-            // Make sure the next screen update is incremental
-            vnc.FullScreenRefresh = false;
         }
 
         /// <summary>
@@ -525,6 +520,7 @@ namespace VncSharpCore
 
             // Start getting updates from the remote host (vnc.StartUpdates will begin a worker thread).
             vnc.VncUpdate += VncUpdate;
+            vnc.RemoteCursorChanged += VncRemoteCursorChanged;
             vnc.StartUpdates();
 
             KeyboardHook.RequestKeyNotification(Handle, NativeMethods.VK_LWIN, true);
@@ -556,8 +552,41 @@ namespace VncSharpCore
                 //case RuntimeState.Disconnected:
                 default:
                     Cursor = Cursors.Default;
+                    ReleaseRemoteCursor();
                     break;
             }
+        }
+
+        // The handle of the pointer that was made from the remote desktop's pointer.
+        private IntPtr remoteCursorHandle;
+
+        // Show the remote desktop's mouse pointer as this control's own pointer.
+        private void VncRemoteCursorChanged(object sender, RemoteCursorEventArgs e)
+        {
+            if (state != RuntimeState.Connected) return;
+
+            if (Array.TrueForAll(e.Pixels, pixel => pixel == 0))
+            {
+                // The remote desktop hides its pointer, for example while typing. Keep the
+                // see-through dot, so that the position of the mouse is still visible.
+                Cursor = new Cursor(GetType(), "Resources.vnccursor.cur");
+                ReleaseRemoteCursor();
+                return;
+            }
+
+            var handle = NativeMethods.CreateCursor(e.Pixels, e.Size, e.Hotspot);
+            if (handle == IntPtr.Zero) return;
+            Cursor = new Cursor(handle);
+            ReleaseRemoteCursor();
+            remoteCursorHandle = handle;
+        }
+
+        // Cursor does not own the handle it is created from.
+        private void ReleaseRemoteCursor()
+        {
+            if (remoteCursorHandle == IntPtr.Zero) return;
+            NativeMethods.DestroyIcon(remoteCursorHandle);
+            remoteCursorHandle = IntPtr.Zero;
         }
 
         /// <summary>
@@ -734,7 +763,12 @@ namespace VncSharpCore
         /// <exception cref="System.InvalidOperationException">Thrown if the RemoteDesktop control is not already in the Connected state.</exception>
         private void DrawDesktopImage(Image desktopImage, Graphics g)
         {
+            // The desktop is opaque, so there is nothing to blend with. Paint event handlers
+            // get the same Graphics afterwards and may want to blend.
+            var compositingMode = g.CompositingMode;
+            g.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
             g.DrawImage(desktopImage, desktopPolicy.RepositionImage(desktopImage));
+            g.CompositingMode = compositingMode;
         }
 
         /// <summary>
