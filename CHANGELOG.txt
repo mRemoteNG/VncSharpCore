@@ -1,6 +1,10 @@
 Change Log
 ----------
-* Unreleased
+* Version 2.1.0
+
+- Improved ZRLE decoding and responsiveness, including fixes for stalled and incomplete streams.
+- Draw the remote cursor locally for more responsive pointer movement.
+- Forward keys to the remote desktop when a local input method is active.
 
 - Added macOS Screen Sharing logins with the macOS user name and password: Apple Remote Desktop authentication (security type 30) and the SRP logins (types 33 and 36), which never send the password. Set RemoteDesktop.UserName (or VncClient.UserName) to use them
 
